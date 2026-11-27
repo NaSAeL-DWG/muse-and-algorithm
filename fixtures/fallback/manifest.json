@@ -1,0 +1,29 @@
+{
+  "title": "缪斯与算法 · 抽象色彩练习",
+  "images": [
+    {
+      "filename": "salon-1.png",
+      "sha256": "2b2f9ea3d44703a14bab1737d5b2b396806de3201bb0d3fe9a442d8857c4a63a",
+      "width": 960,
+      "height": 960,
+      "source": "ORIGINAL_PROCEDURAL_ART",
+      "review": "纯抽象色彩和几何图形；导入生产图库时由管理员确认检查记录。"
+    },
+    {
+      "filename": "salon-2.png",
+      "sha256": "8233377cd0c465d16eb54c28bbc4a715eb61e01681589abeeabe0fde2fcad897",
+      "width": 960,
+      "height": 960,
+      "source": "ORIGINAL_PROCEDURAL_ART",
+      "review": "纯抽象色彩和几何图形；导入生产图库时由管理员确认检查记录。"
+    },
+    {
+      "filename": "salon-3.png",
+      "sha256": "a9e165278cee0bc3d5a5a83f6e322882fbeddc05f3dcc52a4dda0451f8c9866c",
+      "width": 960,
+      "height": 960,
+      "source": "ORIGINAL_PROCEDURAL_ART",
+      "review": "纯抽象色彩和几何图形；导入生产图库时由管理员确认检查记录。"
+    }
+  ]
+}

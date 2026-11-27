@@ -1,0 +1,3716 @@
+openapi: 3.0.3
+info:
+  title: 缪斯与算法 API
+  version: 1.0.0
+  description: 单活动数字艺术沙龙。Cookie身份与写请求CSRF验证由主服务执行；媒体支持local私有文件与remote国内节点，授权入口每次校验公开状态。远程签名链接按TTL失效。WebSocket使用/ws，公开大屏与管理员订阅组由服务端鉴权分配。
+servers:
+  - url: /
+paths:
+  /api/captcha/config:
+    get:
+      operationId: getCaptchaConfig
+      summary: 获取生图提交所需的验证码公开配置
+      responses:
+        '200':
+          description: 仅包含启用状态、供应商、公开应用编号与配置版本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaptchaConfig'
+  /api/admin/captcha:
+    get:
+      operationId: getAdminCaptchaStatus
+      summary: 查看验证码服务的安全配置诊断
+      security:
+        - AdminCookie: []
+      responses:
+        '200':
+          description: 返回配置完整状态与诊断代码，不包含凭据
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: {type: boolean}
+                  provider: {$ref: '#/components/schemas/CaptchaProvider'}
+                  configVersion: {type: integer, format: int64}
+                  configured: {type: boolean}
+                  code: {type: string}
+                required: [enabled, provider, configVersion, configured, code]
+        default:
+          $ref: '#/components/responses/Error'
+  /api/admin/captcha/config:
+    get:
+      operationId: getAdminCaptchaConfig
+      summary: 读取人机认证配置及密钥已配置标志
+      security: [{AdminCookie: []}]
+      responses:
+        '200':
+          description: 安全配置视图
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminCaptchaConfig'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: saveAdminCaptchaConfig
+      summary: 保存人机认证配置并立即生效
+      description: 校验管理员身份及 CSRF。字段空串或缺省保留密钥，clear 标志明确清空；版本冲突返回 409。
+      security: [{AdminCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CaptchaConfigInput'}
+      responses:
+        '200':
+          description: 新的配置视图
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminCaptchaConfig'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/captcha/restore-env:
+    post:
+      operationId: restoreAdminCaptchaEnv
+      summary: 将当前进程环境恢复为新的认证配置版本
+      description: 管理员写请求验证 CSRF。
+      security: [{AdminCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                configVersion: {type: integer, format: int64, minimum: 0}
+              required: [configVersion]
+      responses:
+        '200':
+          description: 恢复后的安全配置视图
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminCaptchaConfig'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/captcha/test:
+    post:
+      operationId: testAdminCaptcha
+      summary: 核验当前表单的体验验证票据
+      description: 验证 CSRF，保存配置与体验测试相互独立；结果记为 ADMIN_TEST，不创建任务。
+      security: [{AdminCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                config: {$ref: '#/components/schemas/CaptchaConfigInput'}
+                captcha: {$ref: '#/components/schemas/CaptchaProof'}
+              required: [config, captcha]
+      responses:
+        '200':
+          description: 验证结果记录，包括正常的失败结果
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CaptchaRecord'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/captcha/records:
+    get:
+      operationId: getAdminCaptchaRecords
+      summary: 分页查询服务端认证历史
+      security: [{AdminCookie: []}]
+      parameters:
+        - {name: start, in: query, schema: {type: string, format: date-time}, description: 默认最近30天，查询范围最长366天}
+        - {name: end, in: query, schema: {type: string, format: date-time}}
+        - {name: provider, in: query, schema: {$ref: '#/components/schemas/CaptchaProvider'}}
+        - {name: result, in: query, schema: {$ref: '#/components/schemas/CaptchaResult'}}
+        - {name: activityId, in: query, schema: {type: string}}
+        - {name: requestId, in: query, schema: {type: string}}
+        - {name: jobId, in: query, schema: {type: string}}
+        - {name: purpose, in: query, schema: {type: string, enum: [SUBMIT, ADMIN_TEST]}}
+        - {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+        - {name: pageSize, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: 持久化认证记录
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/CaptchaRecord'}}
+                  total: {type: integer}
+                  page: {type: integer}
+                  pageSize: {type: integer}
+                required: [items, total, page, pageSize]
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/captcha/stats:
+    get:
+      operationId: getAdminCaptchaStats
+      summary: 聚合服务端认证数量、耗时与趋势
+      security: [{AdminCookie: []}]
+      parameters:
+        - {name: start, in: query, schema: {type: string, format: date-time}}
+        - {name: end, in: query, schema: {type: string, format: date-time}}
+        - {name: provider, in: query, schema: {$ref: '#/components/schemas/CaptchaProvider'}}
+        - {name: activityId, in: query, schema: {type: string}}
+        - {name: includeTests, in: query, schema: {type: boolean, default: false}}
+        - {name: interval, in: query, schema: {type: string, enum: [hour, day], default: day}}
+      responses:
+        '200':
+          description: 以供应商调用为基准，入口拦截单列
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CaptchaStats'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/health/live:
+    get:
+      operationId: getLiveness
+      summary: 检查进程存活
+      responses:
+        '200':
+          $ref: '#/components/responses/Healthy'
+  /api/health/ready:
+    get:
+      operationId: getReadiness
+      summary: 检查数据库及结构版本
+      responses:
+        '200':
+          $ref: '#/components/responses/Healthy'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/activities/current:
+    get:
+      operationId: getCurrentActivity
+      summary: 查询公开且开放中的活动
+      responses:
+        '200':
+          $ref: '#/components/responses/Activity'
+        '404':
+          description: 暂无公开且开放中的活动，code 为 ACTIVITY_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          $ref: '#/components/responses/Error'
+  /api/activities/{activityId}:
+    get:
+      operationId: getPublicActivity
+      summary: 查询指定公开活动，支持已结束活动的历史访问
+      parameters:
+        - name: activityId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          $ref: '#/components/responses/Activity'
+        '404':
+          description: 活动不存在、为草稿或已隐藏，code 为 ACTIVITY_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          $ref: '#/components/responses/Error'
+  "/api/session":
+    "post":
+      "operationId": "post_api_session"
+      "summary": "创建或恢复匿名会话"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Session"
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/admin/login":
+    "post":
+      "operationId": "post_api_admin_login"
+      "summary": "管理员登录"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Session"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "password":
+                  "type": "string"
+                  "format": "password"
+              "required":
+                - "password"
+  "/api/admin/session":
+    "get":
+      "operationId": "get_api_admin_session"
+      "summary": "恢复管理员登录状态"
+      "parameters": []
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/AdminSession"
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/admin/logout":
+    "post":
+      "operationId": "post_api_admin_logout"
+      "summary": "退出管理员会话"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/OK"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  /api/admin/logs:
+    get:
+      operationId: get_api_admin_logs
+      summary: 增量读取当前服务的运行日志
+      security:
+        - AdminCookie: []
+      parameters:
+        - name: after
+          in: query
+          description: 上次响应的 nextCursor；省略时从当前保留记录开始读取
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 200}
+      responses:
+        '200':
+          description: 按写入顺序返回日志，缓冲淘汰或进程重启通过 reset 提示重新接续
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeLogPage'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/admin/logs/config:
+    get:
+      operationId: get_api_admin_logs_config
+      summary: 查询服务日志文件开关与写入状态
+      security:
+        - AdminCookie: []
+      responses:
+        '200':
+          description: 持久化开关与当前进程写入状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeLogConfig'}
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: put_api_admin_logs_config
+      summary: 设置服务日志文件保存开关
+      security:
+        - AdminCookie: []
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fileEnabled]
+              properties:
+                fileEnabled: {type: boolean}
+      responses:
+        '200':
+          description: 更新后的开关及实际写入状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeLogConfig'}
+        default:
+          $ref: '#/components/responses/Error'
+  "/api/admin/activities":
+    "get":
+      "operationId": "get_api_admin_activities"
+      "summary": "查询活动"
+      "parameters": []
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/Activity"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+    "post":
+      "operationId": "post_api_admin_activities"
+      "summary": "创建活动"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Activity"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/ActivityInput"
+  "/api/admin/activities/{activityId}":
+    "patch":
+      "operationId": "patch_api_admin_activities__activityId_"
+      "summary": "更新活动资料、状态和公开可见性"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Activity"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/ActivityInput"
+  "/api/activities/{activityId}/qr":
+    "get":
+      "operationId": "get_api_activities__activityId__qr"
+      "summary": "获取经活动授权的二维码图片或CDN跳转"
+      description: remote外部qrUrl直接302到原CDN，主服务保留原地址；qrAssetId使用私有素材短链。local继续使用受限图片代理。
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "local模式交付私有图片"
+          "content":
+            "image/*":
+              "schema":
+                "type": "string"
+                "format": "binary"
+        '302':
+          description: remote模式经权限校验后跳转原CDN或私有素材短链；响应no-store
+          headers:
+            Location:
+              schema: {type: string}
+              description: 原CDN地址，或按TTL失效的私有素材短链
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/styles":
+    "get":
+      "operationId": "get_api_styles"
+      "summary": "查询画风"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/Style"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/generations":
+    "get":
+      "operationId": "get_api_generations"
+      "summary": "查询当前身份有权访问的任务"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "status"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "cursor"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/Job"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "ParticipantCookie": []
+    "post":
+      "operationId": "post_api_generations"
+      "summary": "幂等提交创作任务"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Idempotency-Key"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+            "minLength": 1
+            "maxLength": 128
+      "responses":
+        "202":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/GenerationAccepted"
+        '400':
+          description: CAPTCHA_REQUIRED，已开启验证码而请求未带有效格式的票据
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiError'}
+        '403':
+          description: CAPTCHA_INVALID，票据无效、已使用、过期或风险校验未通过
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiError'}
+        '503':
+          description: CAPTCHA_UNAVAILABLE，验证码配置未完成或服务暂不可用
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiError'}
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "ParticipantCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/GenerationInput"
+  "/api/generations/{jobId}":
+    "get":
+      "operationId": "get_api_generations__jobId_"
+      "summary": "查询任务处理进度"
+      "parameters":
+        -
+          "name": "jobId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Job"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "ParticipantCookie": []
+  "/api/artworks":
+    "get":
+      "operationId": "get_api_artworks"
+      "summary": "查询可访问作品"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "status"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "cursor"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/Artwork"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/artworks/{id}":
+    "get":
+      "operationId": "get_api_artworks__id_"
+      "summary": "查询作品当前状态"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Artwork"
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/artworks/{id}/image":
+    "get":
+      "operationId": "get_api_artworks__id__image"
+      "summary": "按最新状态交付图片"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "variant"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "v"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "local模式交付私有图片"
+          "content":
+            "image/*":
+              "schema":
+                "type": "string"
+                "format": "binary"
+        '302':
+          description: remote模式经权限校验后跳转私有存储短链；响应no-store
+          headers:
+            Location:
+              schema: {type: string}
+              description: 有限有效期存储地址，已签发链接按TTL失效
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/admin/styles":
+    "get":
+      "operationId": "get_api_admin_styles"
+      "summary": "查询画风"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/Style"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+    "post":
+      "operationId": "post_api_admin_styles"
+      "summary": "创建画风"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Style"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/StyleInput"
+  "/api/admin/generations":
+    "get":
+      "operationId": "get_api_admin_generations"
+      "summary": "查询当前身份有权访问的任务"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "status"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "cursor"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/Job"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/generations/{jobId}":
+    "get":
+      "operationId": "get_api_admin_generations__jobId_"
+      "summary": "查询任务处理进度"
+      "parameters":
+        -
+          "name": "jobId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Job"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/artworks":
+    "get":
+      "operationId": "get_api_admin_artworks"
+      "summary": "查询可访问作品"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "status"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "cursor"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/Artwork"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/artworks/{id}":
+    "get":
+      "operationId": "get_api_admin_artworks__id_"
+      "summary": "查询作品当前状态"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Artwork"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/artworks/{id}/image":
+    "get":
+      "operationId": "get_api_admin_artworks__id__image"
+      "summary": "按最新状态交付图片"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "variant"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "v"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "local模式交付私有图片"
+          "content":
+            "image/*":
+              "schema":
+                "type": "string"
+                "format": "binary"
+        '302':
+          description: remote模式经权限校验后跳转私有存储短链；响应no-store
+          headers:
+            Location:
+              schema: {type: string}
+              description: 有限有效期存储地址，已签发链接按TTL失效
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/styles/{id}":
+    "patch":
+      "operationId": "patch_api_admin_styles__id_"
+      "summary": "修改画风"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Style"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/StyleInput"
+  "/api/admin/artworks/{id}/withdraw":
+    "post":
+      "operationId": "post_api_admin_artworks__id__withdraw"
+      "summary": "撤展作品"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Artwork"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/VersionAction"
+  "/api/admin/artworks/{id}/restore":
+    "post":
+      "operationId": "post_api_admin_artworks__id__restore"
+      "summary": "恢复符合条件的误撤作品"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Artwork"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/VersionAction"
+  "/api/admin/artworks/{id}/reveal":
+    "post":
+      "operationId": "post_api_admin_artworks__id__reveal"
+      "summary": "请求重新揭幕"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Idempotency-Key"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+            "minLength": 1
+            "maxLength": 128
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Artwork"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/VersionAction"
+  "/api/artworks/{id}/display":
+    "post":
+      "operationId": "post_api_artworks__id__display"
+      "summary": "记录实际展示方式"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/OK"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "ParticipantCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "mode":
+                  "type": "string"
+                  "enum":
+                    - "WALL"
+                    - "REVEAL"
+                "expectedVersion":
+                  "type": "integer"
+                  "format": "int64"
+              "required":
+                - "mode"
+                - "expectedVersion"
+  "/api/admin/generations/{jobId}/resolve-unknown":
+    "post":
+      "operationId": "post_api_admin_generations__jobId__resolve_unknown"
+      "summary": "记录供应商确认失败的依据并释放会话占位"
+      "parameters":
+        -
+          "name": "jobId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/OK"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/VersionAction"
+  "/api/screen/sync":
+    "get":
+      "operationId": "get_api_screen_sync"
+      "summary": "取得同一时点快照或增量事件"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "cursor"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ScreenSync"
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/screen/fallback":
+    "get":
+      "operationId": "get_api_screen_fallback"
+      "summary": "查询已检查的离线展示内容"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/PoolImage"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/screen/fallback/{id}/image":
+    "get":
+      "operationId": "get_api_screen_fallback__id__image"
+      "summary": "读取已检查素材图片"
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "variant"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "local模式交付私有图片"
+          "content":
+            "image/*":
+              "schema":
+                "type": "string"
+                "format": "binary"
+        '302':
+          description: remote模式经权限校验后跳转私有存储短链；响应no-store
+          headers:
+            Location:
+              schema: {type: string}
+              description: 有限有效期存储地址，已签发链接按TTL失效
+        "default":
+          "$ref": "#/components/responses/Error"
+  "/api/admin/moderation/config":
+    "get":
+      "operationId": "get_api_admin_moderation_config"
+      "summary": "读取Moderation脱敏配置及草稿"
+      "parameters": []
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ModerationConfigView"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+    "put":
+      "operationId": "put_api_admin_moderation_config"
+      "summary": "保存不可变配置草稿"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "draftVersion":
+                    "type": "integer"
+                    "format": "int64"
+                "required":
+                  - "draftVersion"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/ModerationConfigInput"
+  "/api/admin/moderation/config/test":
+    "post":
+      "operationId": "post_api_admin_moderation_config_test"
+      "summary": "验证草稿所需的服务能力"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "tested":
+                    "$ref": "#/components/schemas/Tested"
+                "required":
+                  - "tested"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "draftVersion":
+                  "type": "integer"
+                  "format": "int64"
+              "required":
+                - "draftVersion"
+  "/api/admin/moderation/config/activate":
+    "post":
+      "operationId": "post_api_admin_moderation_config_activate"
+      "summary": "激活配置草稿，能力测试为可选诊断"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "active":
+                    "$ref": "#/components/schemas/ModerationConfig"
+                  "configVersion":
+                    "type": "integer"
+                    "format": "int64"
+                "required":
+                  - "active"
+                  - "configVersion"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "draftVersion":
+                  "type": "integer"
+                  "format": "int64"
+                "expectedActiveVersion":
+                  "type": "integer"
+                  "format": "int64"
+              "required":
+                - "draftVersion"
+                - "expectedActiveVersion"
+  "/api/admin/generation/config":
+    "get":
+      "operationId": "get_api_admin_generation_config"
+      "summary": "读取Generation脱敏配置及草稿"
+      "parameters": []
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/GenerationConfigView"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+    "put":
+      "operationId": "put_api_admin_generation_config"
+      "summary": "保存不可变配置草稿"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "draftVersion":
+                    "type": "integer"
+                    "format": "int64"
+                "required":
+                  - "draftVersion"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/GenerationConfigInput"
+  "/api/admin/generation/config/test":
+    "post":
+      "operationId": "post_api_admin_generation_config_test"
+      "summary": "验证草稿所需的服务能力"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "tested":
+                    "$ref": "#/components/schemas/Tested"
+                "required":
+                  - "tested"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "draftVersion":
+                  "type": "integer"
+                  "format": "int64"
+              "required":
+                - "draftVersion"
+  "/api/admin/generation/config/activate":
+    "post":
+      "operationId": "post_api_admin_generation_config_activate"
+      "summary": "激活配置草稿，能力测试为可选诊断"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "active":
+                    "$ref": "#/components/schemas/GenerationConfig"
+                  "configVersion":
+                    "type": "integer"
+                    "format": "int64"
+                "required":
+                  - "active"
+                  - "configVersion"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "draftVersion":
+                  "type": "integer"
+                  "format": "int64"
+                "expectedActiveVersion":
+                  "type": "integer"
+                  "format": "int64"
+              "required":
+                - "draftVersion"
+                - "expectedActiveVersion"
+  "/api/admin/moderation/keywords":
+    "get":
+      "operationId": "get_api_admin_moderation_keywords"
+      "summary": "查询带来源许可的词库"
+      "parameters":
+        -
+          "name": "version"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Keywords"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+    "put":
+      "operationId": "put_api_admin_moderation_keywords"
+      "summary": "创建并启用新词库版本"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Keywords"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "version":
+                  "type": "integer"
+                  "format": "int64"
+                "terms":
+                  "type": "array"
+                  "items":
+                    "type": "string"
+                "source":
+                  "type": "string"
+                "license":
+                  "type": "string"
+                "attribution":
+                  "type": "string"
+                "normalization":
+                  "type": "string"
+                "expectedVersion":
+                  "type": "integer"
+                  "format": "int64"
+              "required":
+                - "terms"
+                - "source"
+                - "license"
+                - "attribution"
+                - "expectedVersion"
+  "/api/admin/moderation/keywords/test":
+    "post":
+      "operationId": "post_api_admin_moderation_keywords_test"
+      "summary": "测试文本归一化和明确词条匹配"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "matched":
+                    "type": "boolean"
+                  "matches":
+                    "type": "array"
+                    "items":
+                      "type": "string"
+                  "normalized":
+                    "type": "string"
+                "required":
+                  - "matched"
+                  - "matches"
+                  - "normalized"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "text":
+                  "type": "string"
+                "version":
+                  "type": "integer"
+                  "format": "int64"
+              "required":
+                - "text"
+  "/api/admin/moderation/records":
+    "get":
+      "operationId": "get_api_admin_moderation_records"
+      "summary": "查询审核结论与尝试记录"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "checkKind"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "verdict"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+        -
+          "name": "cursor"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/ModerationRun"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/moderation/runs":
+    "post":
+      "operationId": "post_api_admin_moderation_runs"
+      "summary": "创建自动复审请求"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Idempotency-Key"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+            "minLength": 1
+            "maxLength": 128
+      "responses":
+        "202":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "runId":
+                    "type": "string"
+                "required":
+                  - "runId"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/ReviewInput"
+  "/api/admin/moderation/runs/{runId}":
+    "get":
+      "operationId": "get_api_admin_moderation_runs__runId_"
+      "summary": "读取检查或复审结果"
+      "parameters":
+        -
+          "name": "runId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ModerationRun"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/pool":
+    "get":
+      "operationId": "get_api_admin_pool"
+      "summary": "查询已检查素材池"
+      "parameters": []
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/PoolImage"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+    "post":
+      "operationId": "post_api_admin_pool"
+      "summary": "上传图片及预先检查记录"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/PoolImage"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "multipart/form-data":
+            "schema":
+              "type": "object"
+              "properties":
+                "image":
+                  "type": "string"
+                  "format": "binary"
+                "checked":
+                  "type": "string"
+                  "enum":
+                    - "true"
+                "reason":
+                  "type": "string"
+              "required":
+                - "image"
+                - "checked"
+                - "reason"
+  "/api/admin/emergency":
+    "get":
+      "operationId": "get_api_admin_emergency"
+      "summary": "读取应急模式"
+      "parameters": []
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Emergency"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+    "post":
+      "operationId": "post_api_admin_emergency"
+      "summary": "原子切换应急预设并维护恢复点"
+      "parameters":
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/Emergency"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "type": "object"
+              "properties":
+                "enabled":
+                  "type": "boolean"
+              "required":
+                - "enabled"
+  "/api/admin/actions":
+    "get":
+      "operationId": "get_api_admin_actions"
+      "summary": "查询管理操作记录"
+      "parameters":
+        -
+          "name": "cursor"
+          "in": "query"
+          "required": false
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "items":
+                    "type": "array"
+                    "items":
+                      "$ref": "#/components/schemas/ManagementAction"
+                  "nextCursor":
+                    "type": "string"
+                "required":
+                  - "items"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/activities/{activityId}/export":
+    "get":
+      "operationId": "get_api_admin_activities__activityId__export"
+      "summary": "导出活动、作品及审核记录"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "additionalProperties": true
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+  "/api/admin/activities/{activityId}/archive":
+    "post":
+      "operationId": "post_api_admin_activities__activityId__archive"
+      "summary": "归档已结束活动并保留历史访问"
+      "parameters":
+        -
+          "name": "activityId"
+          "in": "path"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "Origin"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+        -
+          "name": "X-CSRF-Token"
+          "in": "header"
+          "required": true
+          "schema":
+            "type": "string"
+      "responses":
+        "200":
+          "description": "请求成功"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "properties":
+                  "archiveId":
+                    "type": "string"
+                "required":
+                  - "archiveId"
+        "default":
+          "$ref": "#/components/responses/Error"
+      "security":
+        -
+          "AdminCookie": []
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/VersionAction"
+  /api/admin/pool/{id}/image:
+    get:
+      operationId: getAdminPoolImage
+      summary: 管理员预览已检查的私有素材
+      security:
+        - AdminCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: variant
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 私有图片，Cache-Control 为 no-store
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '302':
+          description: remote模式跳转已授权的存储短链
+          headers:
+            Location:
+              schema: {type: string}
+        default:
+          $ref: '#/components/responses/Error'
+  /api/admin/generations/{jobId}/recover-result:
+    post:
+      operationId: recoverKnownGenerationResult
+      summary: 恢复已有供应商结果或国内对象清单并继续原任务后审
+      security:
+        - AdminCookie: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: {type: string}
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string}
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionAction'
+      responses:
+        '200':
+          description: 恢复请求已完成
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          $ref: '#/components/responses/Error'
+  /api/admin/generation/config/models:
+    post:
+      operationId: discoverGenerationModels
+      summary: 使用当前表单地址和凭据获取绘图模型列表
+      security: [{AdminCookie: []}]
+      parameters:
+        - {name: Origin, in: header, required: true, schema: {type: string}}
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModelDiscoveryInput'}
+      responses:
+        '200':
+          description: 模型列表读取成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModelList'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/moderation/config/models:
+    post:
+      operationId: discoverModerationModels
+      summary: 使用当前表单地址和凭据获取审核模型列表
+      security: [{AdminCookie: []}]
+      parameters:
+        - {name: Origin, in: header, required: true, schema: {type: string}}
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModelDiscoveryInput'}
+      responses:
+        '200':
+          description: 模型列表读取成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModelList'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/activities/{activityId}/quota:
+    get:
+      operationId: getActivityQuota
+      summary: 查看活动 API 生图配额，仅管理员可见
+      security: [{AdminCookie: []}]
+      parameters:
+        - {name: activityId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 当前配额与预占情况
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ActivityQuota'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/admin/activities/{activityId}/quota/reset:
+    post:
+      operationId: resetActivityQuota
+      summary: 将剩余配额重置为活动配置额度，保留在途预占
+      security: [{AdminCookie: []}]
+      parameters:
+        - {name: activityId, in: path, required: true, schema: {type: string}}
+        - {name: Origin, in: header, required: true, schema: {type: string}}
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion]
+              properties:
+                expectedVersion: {type: integer, format: int64, description: 当前 quotaVersion}
+      responses:
+        '200':
+          description: 重置后的配额
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ActivityQuota'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/artworks/{id}/links:
+    get:
+      operationId: getArtworkLinks
+      summary: 获取公开作品的原图、展示图与缩略图链接
+      description: 仅已发布且活动公开的作品可读；签名后再次复核权限。remote返回短期存储链接，local返回授权路径。
+      parameters:
+        - $ref: '#/components/parameters/ArtworkId'
+      responses:
+        '200':
+          $ref: '#/components/responses/MediaLinks'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/admin/artworks/{id}/links:
+    get:
+      operationId: getAdminArtworkLinks
+      summary: 获取管理员作品预览链接
+      security:
+        - AdminCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ArtworkId'
+      responses:
+        '200':
+          $ref: '#/components/responses/MediaLinks'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/artworks/{id}/poster:
+    get:
+      operationId: getArtworkPoster
+      summary: 查询公开作品的国内海报
+      description: remote模式返回持久化状态，READY附短链；未创建返回PENDING。local使用浏览器Canvas并返回LOCAL_POSTER错误。
+      parameters:
+        - $ref: '#/components/parameters/ArtworkId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Poster'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createArtworkPoster
+      summary: 幂等创建或重试公开作品海报
+      description: 固定作品内容和二维码版本；任一参与者可为公开作品创建海报，不消耗生图配额。
+      security:
+        - ParticipantCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ArtworkId'
+        - $ref: '#/components/parameters/WriteOrigin'
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '200':
+          $ref: '#/components/responses/Poster'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/admin/artworks/{id}/poster:
+    get:
+      operationId: getAdminArtworkPoster
+      summary: 查询管理员作品海报
+      security:
+        - AdminCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ArtworkId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Poster'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createAdminArtworkPoster
+      summary: 幂等创建或重试管理员作品海报
+      security:
+        - AdminCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ArtworkId'
+        - $ref: '#/components/parameters/WriteOrigin'
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '200':
+          $ref: '#/components/responses/Poster'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/admin/media/status:
+    get:
+      operationId: getAdminMediaStatus
+      summary: 查询媒体模式、国内节点可达性与海报能力
+      security:
+        - AdminCookie: []
+      responses:
+        '200':
+          description: 安全诊断，不含节点地址、令牌或供应商凭据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaStatus'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  parameters:
+    ArtworkId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    WriteOrigin:
+      name: Origin
+      in: header
+      required: true
+      schema: {type: string}
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: {type: string}
+  securitySchemes:
+    ParticipantCookie:
+      type: apiKey
+      in: cookie
+      name: gallery_session
+    AdminCookie:
+      type: apiKey
+      in: cookie
+      name: gallery_admin
+  schemas:
+    MediaMode:
+      type: string
+      enum: [local, remote]
+    MediaLinks:
+      type: object
+      required: [urls]
+      properties:
+        urls:
+          type: object
+          required: [original, display, thumbnail]
+          properties:
+            original: {type: string}
+            display: {type: string}
+            thumbnail: {type: string}
+        expiresAt:
+          type: string
+          format: date-time
+          description: remote短链到期时间；local省略。已签链接按TTL失效。
+    Poster:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [PENDING, READY, ERROR]}
+        stage: {type: string, enum: [QUEUED, RENDERING, UPLOADING]}
+        url: {type: string, description: READY时的短期存储链接}
+        expiresAt: {type: string, format: date-time}
+        errorCode: {type: string}
+    MediaStatus:
+      type: object
+      required: [mode, reachable, posterSupported]
+      properties:
+        mode: {$ref: '#/components/schemas/MediaMode'}
+        reachable: {type: boolean}
+        posterSupported: {type: boolean}
+        code: {type: string}
+    ActivityQuota:
+      type: object
+      description: 仅管理员接口返回；quotaVersion 仅随配置修改或显式重置递增。
+      required: [activityId, apiImageQuota, remaining, reserved, available, quotaVersion, exhausted, notice]
+      properties:
+        activityId: {type: string}
+        apiImageQuota: {type: integer, format: int64, minimum: 0, maximum: 1000000000, nullable: true, description: 配置额度，null 为无限制}
+        remaining: {type: integer, format: int64, minimum: 0, nullable: true, description: 成功生图后扣减的剩余量，null 为无限制}
+        reserved: {type: integer, format: int64, minimum: 0, description: 在途 API 任务预占量，包含结果未知任务}
+        available: {type: integer, format: int64, minimum: 0, nullable: true, description: 剩余量减预占量，null 为无限制}
+        quotaVersion: {type: integer, format: int64}
+        exhausted: {type: boolean}
+        notice: {type: string}
+    GenerationAccepted:
+      type: object
+      required: [jobId]
+      properties:
+        jobId: {type: string}
+        quotaFallback: {type: string, enum: [EXHAUSTED, RESERVED], description: 配额耗尽或预占已满时自动改用本地图库}
+        notice: {type: string, description: 回退提示，仅含说明，不含配额数值}
+    ModelDiscoveryInput:
+      type: object
+      required: [baseUrl, expectedVersion]
+      description: 读取根地址下的 /models，不保存草稿或改变能力测试状态。未填写新凭据时复用当前展示版本的已保存凭据；更换地址后需填写新凭据或明确清除凭据。版本过期返回 VERSION_CONFLICT。
+      properties:
+        baseUrl: {type: string, format: uri}
+        expectedVersion: {type: integer, format: int64}
+        apiKey: {type: string, writeOnly: true}
+        apiKeys:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: {type: string}
+          writeOnly: true
+          description: 优先于单密钥
+        clearApiKey: {type: boolean}
+    ModelList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: {type: string}
+    RuntimeLogEntry:
+      type: object
+      required: [id, time, level, service, operation, message, attributes]
+      properties:
+        id: {type: string}
+        time: {type: string, format: date-time}
+        level: {type: string, enum: [DEBUG, INFO, WARN, ERROR]}
+        message: {type: string}
+        service: {type: string, description: 核心服务分类}
+        operation: {type: string, description: 服务操作名称}
+        details: {type: string, maxLength: 4096, description: 经过脱敏的详细错误信息}
+        attributes:
+          type: object
+          additionalProperties:
+            oneOf:
+              - {type: string}
+              - {type: number}
+              - {type: boolean}
+    RuntimeLogConfig:
+      type: object
+      required: [fileEnabled, fileWriting, maxFileSizeMB, maxFiles]
+      properties:
+        fileEnabled: {type: boolean, description: 持久化的文件保存开关}
+        fileWriting: {type: boolean, description: 当前实际可写；达到容量上限或写入失败时为 false}
+        fileError: {type: string, description: 停写原因}
+        maxFileSizeMB: {type: integer, enum: [20]}
+        maxFiles: {type: integer, enum: [5]}
+    RuntimeLogPage:
+      type: object
+      required: [items, nextCursor, hasMore, reset, resetReason, capacity]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/RuntimeLogEntry'}
+        nextCursor: {type: string}
+        hasMore: {type: boolean}
+        reset: {type: boolean}
+        resetReason: {type: string, enum: ['', expired, restart]}
+        capacity: {type: integer, minimum: 1}
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [code, message, requestId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        requestId:
+          type: string
+        details:
+          $ref: '#/components/schemas/AdminErrorDetails'
+    AdminErrorDetails:
+      type: object
+      description: 仅经过认证的管理员接口返回。源错误为脱敏、限长后的纯文本。
+      properties:
+        upstreamStatus: {type: integer}
+        upstreamCode: {type: string}
+        upstreamType: {type: string}
+        upstreamRequestId: {type: string}
+        sourceMessage: {type: string, maxLength: 2000}
+    Activity:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, status, createdAt, endedAt, qrUrl, publicVisible, stateVersion, mediaMode]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [DRAFT, OPEN, ENDED]
+        createdAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          nullable: true
+        qrUrl:
+          type: string
+          description: 活动二维码CDN地址，remote保留原URL；海报按需安全读取并瞬态合成，媒体迁移跳过该外部资源
+        qrAssetId:
+          type: string
+          description: 可选的已检查上传素材引用，与现有CDN二维码方式并行支持
+        mediaMode:
+          $ref: '#/components/schemas/MediaMode'
+        publicVisible:
+          type: boolean
+        stateVersion:
+          type: integer
+          format: int64
+    "Session":
+      "type": "object"
+      "properties":
+        "csrfToken":
+          "type": "string"
+      "required":
+        - "csrfToken"
+    "AdminSession":
+      "type": "object"
+      "properties":
+        "authenticated":
+          "type": "boolean"
+        "csrfToken":
+          "type": "string"
+      "required":
+        - "authenticated"
+        - "csrfToken"
+    "OK":
+      "type": "object"
+      "properties":
+        "ok":
+          "type": "boolean"
+      "required":
+        - "ok"
+    "ActivityInput":
+      "type": "object"
+      description: 二维码选择qrUrl或qrAssetId一种来源；两字段均非空返回INVALID_QR_SOURCE。仅提供非空的一种时切换来源，两者清空时移除二维码。
+      "properties":
+        qrAssetId:
+          type: string
+          description: 已检查素材编号，与非空qrUrl互斥；只提供非空此字段时清空旧qrUrl。
+        apiImageQuota:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          nullable: true
+          description: null 为无限制；省略或与现值相同则保留余额，修改额度时重置剩余量；有限值须不少于在途预占。
+        expectedQuotaVersion:
+          type: integer
+          format: int64
+          description: 修改已有活动的配额时提供当前 quotaVersion
+        "name":
+          "type": "string"
+          "maxLength": 100
+        "description":
+          "type": "string"
+          "maxLength": 2000
+        "qrUrl":
+          "type": "string"
+          description: 二维码CDN地址；已有可用地址持续保留，remote不会自动导入对象桶
+        "status":
+          "type": "string"
+          "enum":
+            - "DRAFT"
+            - "OPEN"
+            - "ENDED"
+        "publicVisible":
+          "type": "boolean"
+        "expectedVersion":
+          "type": "integer"
+          "format": "int64"
+      "required": []
+    "Style":
+      "type": "object"
+      "properties":
+        "id":
+          "type": "string"
+        "activityId":
+          "type": "string"
+        "name":
+          "type": "string"
+        "description":
+          "type": "string"
+        "promptTemplate":
+          "type": "string"
+        "aspectRatio":
+          "type": "string"
+          "enum":
+            - "1:1"
+            - "3:2"
+            - "2:3"
+            - "16:9"
+            - "9:16"
+        "enabled":
+          "type": "boolean"
+        "stateVersion":
+          "type": "integer"
+          "format": "int64"
+      "required":
+        - "id"
+        - "activityId"
+        - "name"
+        - "description"
+        - "aspectRatio"
+        - "enabled"
+        - "stateVersion"
+    "StyleInput":
+      "type": "object"
+      "properties":
+        "activityId":
+          "type": "string"
+        "name":
+          "type": "string"
+        "description":
+          "type": "string"
+        "promptTemplate":
+          "type": "string"
+        "aspectRatio":
+          "type": "string"
+        "enabled":
+          "type": "boolean"
+        "expectedVersion":
+          "type": "integer"
+          "format": "int64"
+      "required": []
+    "Artwork":
+      "type": "object"
+      "properties":
+        mediaMode:
+          $ref: '#/components/schemas/MediaMode'
+        originalUrl:
+          type: string
+          description: 稳定授权导航入口；remote经302直达存储，不经浏览器fetch读取正文
+        "width":
+          type: integer
+        "height":
+          type: integer
+        "id":
+          "type": "string"
+        "jobId":
+          "type": "string"
+        "activityId":
+          "type": "string"
+        "title":
+          "type": "string"
+        "nickname":
+          "type": "string"
+        "prompt":
+          "type": "string"
+        "status":
+          "type": "string"
+          "enum":
+            - "PENDING"
+            - "APPROVED"
+            - "DENIED"
+            - "ERROR"
+            - "WITHDRAWN"
+        "source":
+          "type": "string"
+          "enum":
+            - "AI"
+            - "OPENAI_COMPAT"
+            - "FALLBACK"
+        "imageUrl":
+          "type": "string"
+        "thumbnailUrl":
+          "type": "string"
+        "contentVersion":
+          "type": "integer"
+          "format": "int64"
+        "stateVersion":
+          "type": "integer"
+          "format": "int64"
+        "publishedAt":
+          "type": "string"
+          "format": "date-time"
+          "nullable": true
+        "withdrawnAt":
+          "type": "string"
+          "format": "date-time"
+          "nullable": true
+        "displayMode":
+          "type": "string"
+        "createdAt":
+          "type": "string"
+          "format": "date-time"
+      "required":
+        - "id"
+        - "activityId"
+        - "title"
+        - "nickname"
+        - "prompt"
+        - "status"
+        - "source"
+        - "mediaMode"
+        - "width"
+        - "height"
+        - "contentVersion"
+        - "stateVersion"
+        - "publishedAt"
+        - "withdrawnAt"
+        - "displayMode"
+        - "createdAt"
+    "Job":
+      "type": "object"
+      "properties":
+        quotaFallback: {type: string, enum: [EXHAUSTED, RESERVED]}
+        notice: {type: string, description: 配额回退说明，不含后台配额数值}
+        "canRecover":
+          type: boolean
+          description: 当前UNKNOWN任务是否已有可恢复结果；remote来自国内节点事实
+        "id":
+          "type": "string"
+        "jobId":
+          "type": "string"
+        "activityId":
+          "type": "string"
+        "nickname":
+          "type": "string"
+        "prompt":
+          "type": "string"
+        "styleId":
+          "type": "string"
+        "status":
+          "type": "string"
+          "enum":
+            - "QUEUED"
+            - "CHECKING_INPUT"
+            - "GENERATING"
+            - "SUCCEEDED"
+            - "DENIED"
+            - "ERROR"
+            - "UNKNOWN"
+        "stage":
+          "type": "string"
+        "reason":
+          "type": "string"
+        "withdrawalReason":
+          "type": "string"
+          "description": "当前撤展操作的原因，仅当前作品状态为 WITHDRAWN 时向任务所有者或授权管理员返回。"
+        "errorCode":
+          "type": "string"
+        "createdAt":
+          "type": "string"
+          "format": "date-time"
+        "stateVersion":
+          "type": "integer"
+          "format": "int64"
+        "queuePosition":
+          "type": "integer"
+          "format": "int64"
+        "displayMode":
+          "type": "string"
+        "artwork":
+          "$ref": "#/components/schemas/Artwork"
+        "artworkStatus":
+          type: string
+          enum: [PENDING, APPROVED, DENIED, ERROR, WITHDRAWN]
+      "required":
+        - "id"
+        - "jobId"
+        - "activityId"
+        - "nickname"
+        - "prompt"
+        - "styleId"
+        - "status"
+        - "stage"
+        - "reason"
+        - "createdAt"
+        - "stateVersion"
+        - "queuePosition"
+    "GenerationInput":
+      "type": "object"
+      description: 开启认证时，新任务需提交所选供应商票据及配置版本；同会话同幂等键且业务内容一致的已受理请求返回原任务。票据不参与内容摘要，也不进入任务存储。配置变化返回 CAPTCHA_CONFIG_CHANGED。
+      "properties":
+        captcha:
+          $ref: '#/components/schemas/CaptchaProof'
+        "activityId":
+          "type": "string"
+        "nickname":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 8
+        "prompt":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 2000
+        "styleId":
+          "type": "string"
+      "required":
+        - "activityId"
+        - "nickname"
+        - "prompt"
+        - "styleId"
+    CaptchaConfig:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        provider: {$ref: '#/components/schemas/CaptchaProvider'}
+        appId: {type: string, description: 当前供应商公开应用编号}
+        configVersion: {type: integer, format: int64}
+      required: [enabled, provider, configVersion]
+    CaptchaProvider:
+      type: string
+      enum: [TENCENT, ALIYUN_PNVS]
+    CaptchaResult:
+      type: string
+      enum: [PASSED, REJECTED, ERROR, BLOCKED]
+    CaptchaProof:
+      type: object
+      description: 腾讯提交 ticket/randstr；阿里提交 lotNumber/captchaOutput/passToken/genTime。旧版腾讯无版本字段仅在兼容范围内受理。
+      properties:
+        provider: {$ref: '#/components/schemas/CaptchaProvider'}
+        configVersion: {type: integer, format: int64}
+        ticket: {type: string, description: 腾讯客户端返回的一次性票据}
+        randstr: {type: string, description: 同次验证返回的随机字符串}
+        lotNumber: {type: string}
+        captchaOutput: {type: string}
+        passToken: {type: string}
+        genTime: {type: string}
+    AdminCaptchaConfig:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        provider: {$ref: '#/components/schemas/CaptchaProvider'}
+        configVersion: {type: integer, format: int64}
+        source: {type: string, enum: [ENV, DATABASE]}
+        updatedAt: {type: string}
+        configured: {type: boolean}
+        code: {type: string}
+        tencent:
+          type: object
+          properties:
+            appId: {type: string}
+            appSecretKeyConfigured: {type: boolean}
+            secretIdConfigured: {type: boolean}
+            secretKeyConfigured: {type: boolean}
+          required: [appId, appSecretKeyConfigured, secretIdConfigured, secretKeyConfigured]
+        aliyun:
+          type: object
+          properties:
+            appId: {type: string}
+            appKeyConfigured: {type: boolean}
+          required: [appId, appKeyConfigured]
+        lastVerification: {$ref: '#/components/schemas/CaptchaRecord'}
+      required: [enabled, provider, configVersion, source, updatedAt, configured, code, tencent, aliyun]
+    CaptchaConfigInput:
+      type: object
+      properties:
+        configVersion: {type: integer, format: int64, minimum: 0}
+        enabled: {type: boolean}
+        provider: {$ref: '#/components/schemas/CaptchaProvider'}
+        tencent:
+          type: object
+          properties:
+            appId: {type: string}
+            appSecretKey: {type: string, writeOnly: true}
+            secretId: {type: string, writeOnly: true}
+            secretKey: {type: string, writeOnly: true}
+            clearAppSecretKey: {type: boolean}
+            clearSecretId: {type: boolean}
+            clearSecretKey: {type: boolean}
+          required: [appId]
+        aliyun:
+          type: object
+          properties:
+            appId: {type: string}
+            appKey: {type: string, writeOnly: true}
+            clearAppKey: {type: boolean}
+          required: [appId]
+      required: [configVersion, enabled, provider, tencent, aliyun]
+    CaptchaDiagnostic:
+      type: object
+      description: 字段白名单与统一脱敏后的详情，不包含原始响应、凭证和IP。
+      properties:
+        code: {type: string}
+        upstreamCode: {type: string}
+        message: {type: string}
+        description: {type: string}
+        requestId: {type: string}
+        httpStatus: {type: integer}
+    CaptchaRecord:
+      type: object
+      properties:
+        id: {type: string}
+        createdAt: {type: string, format: date-time}
+        provider: {$ref: '#/components/schemas/CaptchaProvider'}
+        purpose: {type: string, enum: [SUBMIT, ADMIN_TEST]}
+        configVersion: {type: integer, format: int64}
+        activityId: {type: string}
+        result: {$ref: '#/components/schemas/CaptchaResult'}
+        durationMs: {type: integer}
+        code: {type: string}
+        requestId: {type: string}
+        jobId: {type: string}
+        accepted: {type: boolean}
+        upstreamCalled: {type: boolean}
+        details: {$ref: '#/components/schemas/CaptchaDiagnostic'}
+      required: [id, createdAt, provider, purpose, configVersion, activityId, result, durationMs, code, requestId, jobId, accepted, upstreamCalled]
+    CaptchaStats:
+      type: object
+      properties:
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time}
+        interval: {type: string, enum: [hour, day]}
+        total: {type: integer, description: 实际调用供应商的次数}
+        passed: {type: integer}
+        rejected: {type: integer}
+        errors: {type: integer}
+        blocked: {type: integer, description: 本地入口拦截次数，独立于total}
+        passRate: {type: number, minimum: 0, maximum: 1, description: passed除以passed与rejected之和，分母为0时返回0}
+        averageDurationMs: {type: number}
+        p95DurationMs: {type: integer}
+        trend:
+          type: array
+          items:
+            type: object
+            properties:
+              bucket: {type: string}
+              passed: {type: integer}
+              rejected: {type: integer}
+              errors: {type: integer}
+              blocked: {type: integer}
+            required: [bucket, passed, rejected, errors, blocked]
+      required: [start, end, interval, total, passed, rejected, errors, blocked, passRate, averageDurationMs, p95DurationMs, trend]
+    "Event":
+      "type": "object"
+      "properties":
+        "eventId":
+          "type": "string"
+        "type":
+          "type": "string"
+          "enum":
+            - "artwork:published"
+            - "artwork:removed"
+            - "artwork:reveal"
+            - "activity:hidden"
+            - "moderation:updated"
+        "activityId":
+          "type": "string"
+        "artworkId":
+          "type": "string"
+        "stateVersion":
+          "type": "integer"
+          "format": "int64"
+        "occurredAt":
+          "type": "string"
+          "format": "date-time"
+        "payload":
+          "oneOf":
+            -
+              "$ref": "#/components/schemas/Artwork"
+            -
+              "type": "object"
+              "properties":
+                "id":
+                  "type": "string"
+              "required":
+                - "id"
+            -
+              "type": "object"
+              "additionalProperties": true
+      "required":
+        - "eventId"
+        - "type"
+        - "activityId"
+        - "artworkId"
+        - "stateVersion"
+        - "occurredAt"
+        - "payload"
+    "ScreenSync":
+      "type": "object"
+      "properties":
+        "items":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/Artwork"
+        "events":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/Event"
+        "cursor":
+          "type": "string"
+      "required":
+        - "events"
+        - "cursor"
+    "ModerationConfig":
+      "type": "object"
+      "properties":
+        "precheck":
+          "type": "object"
+          "properties":
+            "keywordEnabled":
+              "type": "boolean"
+            "aiEnabled":
+              "type": "boolean"
+          "required":
+            - "keywordEnabled"
+            - "aiEnabled"
+        "postcheck":
+          "type": "object"
+          "properties":
+            "aiEnabled":
+              "type": "boolean"
+          "required":
+            - "aiEnabled"
+        "provider":
+          "type": "string"
+        "apiStyle":
+          "type": "string"
+        "baseUrl":
+          "type": "string"
+        "model":
+          "type": "string"
+        "responseFormat":
+          "type": "string"
+          "enum":
+            - "JSON_SCHEMA"
+            - "JSON_OBJECT"
+        "timeoutMs":
+          "type": "integer"
+          "format": "int64"
+        authCooldownSeconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 300
+          description: 401/403 鉴权失败的凭据冷却秒数；0 为关闭，旧配置缺省 300，429 限流独立处理
+        "maxRetries":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 0
+          "maximum": 3
+        "retryDelaysMs":
+          "type": "array"
+          "items":
+            "type": "integer"
+            "format": "int64"
+        "stageTimeoutMs":
+          "type": "integer"
+          "format": "int64"
+        "keywordVersion":
+          "type": "integer"
+          "format": "int64"
+        "policyVersion":
+          "type": "string"
+        "policy":
+          "type": "string"
+        "configVersion":
+          "type": "integer"
+          "format": "int64"
+        "keyConfigured":
+          "type": "boolean"
+        "keyCount":
+          type: integer
+      "required":
+        - "precheck"
+        - "postcheck"
+        - "provider"
+        - "apiStyle"
+        - "baseUrl"
+        - "model"
+        - "responseFormat"
+        - "timeoutMs"
+        - "maxRetries"
+        - "retryDelaysMs"
+        - "stageTimeoutMs"
+        - "keywordVersion"
+        - "policyVersion"
+        - "policy"
+        - "configVersion"
+        - "keyConfigured"
+    "GenerationConfig":
+      "type": "object"
+      "properties":
+        provider:
+          type: string
+          enum: [OPENAI, HUAWEI_MAAS]
+          default: OPENAI
+          description: 生图接口适配；历史配置缺省为 OPENAI
+        capabilities:
+          $ref: '#/components/schemas/GenerationCapabilities'
+        "source":
+          "type": "string"
+          "enum":
+            - "AI"
+            - "FALLBACK"
+        "baseUrl":
+          "type": "string"
+        "model":
+          "type": "string"
+        "timeoutMs":
+          "type": "integer"
+          "format": "int64"
+        authCooldownSeconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 300
+          description: 401/403 鉴权失败的凭据冷却秒数；0 为关闭，旧配置缺省 300，429 限流独立处理
+        "maxRetries":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 0
+          "maximum": 3
+        "concurrency":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 1
+          "maximum": 32
+        "queueLimit":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 1
+          "maximum": 1000
+        "configVersion":
+          "type": "integer"
+          "format": "int64"
+        "keyConfigured":
+          "type": "boolean"
+        "keyCount":
+          type: integer
+        "allowedImageHosts":
+          "type": "array"
+          "items":
+            "type": "string"
+        "imageSizes":
+          type: object
+          additionalProperties:
+            type: string
+      "required":
+        - "source"
+        - "baseUrl"
+        - "model"
+        - "timeoutMs"
+        - "maxRetries"
+        - "concurrency"
+        - "queueLimit"
+        - "configVersion"
+        - "keyConfigured"
+        - "allowedImageHosts"
+    GenerationCapabilities:
+      type: object
+      required: [taskQuery, idempotency, responseFormats]
+      properties:
+        taskQuery: {type: boolean}
+        idempotency: {type: boolean}
+        responseFormats:
+          type: array
+          items: {type: string, enum: [url, b64_json]}
+        promptMaxCharacters:
+          type: integer
+          description: 最终拼接提示词字符上限，华为云为 800
+    "Tested":
+      "type": "object"
+      "properties":
+        "text":
+          "type": "boolean"
+        "image":
+          "type": "boolean"
+        "generation":
+          "type": "boolean"
+      "required": []
+    "Keywords":
+      "type": "object"
+      "properties":
+        "version":
+          "type": "integer"
+          "format": "int64"
+        "terms":
+          "type": "array"
+          "items":
+            "type": "string"
+        "source":
+          "type": "string"
+        "license":
+          "type": "string"
+        "attribution":
+          "type": "string"
+        "normalization":
+          "type": "string"
+      "required":
+        - "version"
+        - "terms"
+        - "source"
+        - "license"
+        - "attribution"
+        - "normalization"
+    "Attempt":
+      "type": "object"
+      "properties":
+        "attemptNumber":
+          "type": "integer"
+          "format": "int64"
+        "providerRequestId":
+          "type": "string"
+        "verdict":
+          "type": "string"
+          "nullable": true
+        "errorCode":
+          "type": "string"
+          "nullable": true
+        "latencyMs":
+          "type": "integer"
+          "format": "int64"
+        "createdAt":
+          "type": "string"
+          "format": "date-time"
+      "required":
+        - "attemptNumber"
+        - "providerRequestId"
+        - "verdict"
+        - "errorCode"
+        - "latencyMs"
+        - "createdAt"
+    "ModerationRun":
+      "type": "object"
+      "properties":
+        "keywordVersion":
+          type: integer
+        "policyVersion":
+          type: string
+        "provider":
+          type: string
+        "model":
+          type: string
+        "textSnapshot":
+          type: object
+          additionalProperties:
+            type: string
+        "imageUrl":
+          type: string
+        "id":
+          "type": "string"
+        "jobId":
+          "type": "string"
+        "artworkId":
+          "type": "string"
+          "nullable": true
+        "checkKind":
+          "type": "string"
+          "enum":
+            - "KEYWORD"
+            - "PROMPT_AI"
+            - "IMAGE_AI"
+        "executionStatus":
+          "type": "string"
+          "enum":
+            - "RUNNING"
+            - "SUCCEEDED"
+            - "ERROR"
+        "verdict":
+          "type": "string"
+          "enum":
+            - "PASS"
+            - "DENIED"
+            - "SKIPPED"
+          "nullable": true
+        "reason":
+          "type": "string"
+        "matches": {}
+        "configVersion":
+          "type": "integer"
+          "format": "int64"
+        "contentVersion":
+          "type": "integer"
+          "format": "int64"
+        "targetVersion":
+          "type": "integer"
+          "format": "int64"
+        "triggerKind":
+          "type": "string"
+        "triggerBy":
+          "type": "string"
+        "startedAt":
+          "type": "string"
+          "format": "date-time"
+        "deadline":
+          "type": "string"
+          "format": "date-time"
+        "attempts":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/Attempt"
+      "required":
+        - "id"
+        - "jobId"
+        - "artworkId"
+        - "checkKind"
+        - "executionStatus"
+        - "verdict"
+        - "reason"
+        - "matches"
+        - "configVersion"
+        - "contentVersion"
+        - "targetVersion"
+        - "triggerKind"
+        - "triggerBy"
+        - "startedAt"
+        - "deadline"
+        - "attempts"
+    "ReviewInput":
+      "type": "object"
+      "properties":
+        "reason":
+          type: string
+          maxLength: 300
+        "stage":
+          "type": "string"
+          "enum":
+            - "INPUT"
+            - "OUTPUT"
+        "targetId":
+          "type": "string"
+        "expectedVersion":
+          "type": "integer"
+          "format": "int64"
+      "required":
+        - "stage"
+        - "targetId"
+        - "expectedVersion"
+    "VersionAction":
+      "type": "object"
+      "properties":
+        "expectedVersion":
+          "type": "integer"
+          "format": "int64"
+        "reason":
+          "type": "string"
+          "maxLength": 300
+      "required":
+        - "expectedVersion"
+    "PoolImage":
+      "type": "object"
+      "properties":
+        mediaMode:
+          $ref: '#/components/schemas/MediaMode'
+        width: {type: integer}
+        height: {type: integer}
+        review:
+          type: object
+          description: 素材预先检查记录
+          additionalProperties: true
+        "id":
+          "type": "string"
+        "imageUrl":
+          "type": "string"
+        "thumbnailUrl":
+          "type": "string"
+        "checked":
+          "type": "boolean"
+        "sha256":
+          "type": "string"
+        "createdAt":
+          "type": "string"
+          "format": "date-time"
+      "required":
+        - "id"
+    "Emergency":
+      "type": "object"
+      "properties":
+        "enabled":
+          "type": "boolean"
+        "stateVersion":
+          "type": "integer"
+          "format": "int64"
+      "required":
+        - "enabled"
+        - "stateVersion"
+    "ManagementAction":
+      "type": "object"
+      "properties":
+        "id":
+          "type": "string"
+        "actor":
+          "type": "string"
+        "action":
+          "type": "string"
+        "targetId":
+          "type": "string"
+        "targetVersion":
+          "type": "integer"
+          "format": "int64"
+        "reason":
+          "type": "string"
+        "createdAt":
+          "type": "string"
+          "format": "date-time"
+      "required": []
+    "ModerationConfigView":
+      "type": "object"
+      "properties":
+        "active":
+          "$ref": "#/components/schemas/ModerationConfig"
+        "draft":
+          "allOf":
+            -
+              "$ref": "#/components/schemas/ModerationConfig"
+          "nullable": true
+        "tested":
+          "$ref": "#/components/schemas/Tested"
+        "emergency":
+          "type": "boolean"
+      "required":
+        - "active"
+        - "draft"
+        - "tested"
+        - "emergency"
+    "ModerationConfigInput":
+      "type": "object"
+      "properties":
+        "precheck":
+          "type": "object"
+          "properties":
+            "keywordEnabled":
+              "type": "boolean"
+            "aiEnabled":
+              "type": "boolean"
+          "required":
+            - "keywordEnabled"
+            - "aiEnabled"
+        "postcheck":
+          "type": "object"
+          "properties":
+            "aiEnabled":
+              "type": "boolean"
+          "required":
+            - "aiEnabled"
+        "provider":
+          "type": "string"
+        "apiStyle":
+          "type": "string"
+        "baseUrl":
+          "type": "string"
+        "model":
+          "type": "string"
+        "responseFormat":
+          "type": "string"
+          "enum":
+            - "JSON_SCHEMA"
+            - "JSON_OBJECT"
+        "timeoutMs":
+          "type": "integer"
+          "format": "int64"
+        authCooldownSeconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 300
+          description: 401/403 鉴权失败的凭据冷却秒数；0 为关闭，旧配置缺省 300，429 限流独立处理
+        "maxRetries":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 0
+          "maximum": 3
+        "retryDelaysMs":
+          "type": "array"
+          "items":
+            "type": "integer"
+            "format": "int64"
+        "stageTimeoutMs":
+          "type": "integer"
+          "format": "int64"
+        "keywordVersion":
+          "type": "integer"
+          "format": "int64"
+        "policyVersion":
+          "type": "string"
+        "policy":
+          "type": "string"
+        "configVersion":
+          "type": "integer"
+          "format": "int64"
+        "keyConfigured":
+          "type": "boolean"
+        "keyCount":
+          type: integer
+        "expectedVersion":
+          "type": "integer"
+          "format": "int64"
+        "apiKey":
+          "type": "string"
+          "writeOnly": true
+        "apiKeys":
+          type: array
+          writeOnly: true
+          items:
+            type: string
+        "clearApiKey":
+          "type": "boolean"
+      "required":
+        - "expectedVersion"
+    "GenerationConfigView":
+      "type": "object"
+      "properties":
+        "active":
+          "$ref": "#/components/schemas/GenerationConfig"
+        "draft":
+          "allOf":
+            -
+              "$ref": "#/components/schemas/GenerationConfig"
+          "nullable": true
+        "tested":
+          "$ref": "#/components/schemas/Tested"
+        "emergency":
+          "type": "boolean"
+      "required":
+        - "active"
+        - "draft"
+        - "tested"
+        - "emergency"
+    "GenerationConfigInput":
+      "type": "object"
+      "properties":
+        provider:
+          type: string
+          enum: [OPENAI, HUAWEI_MAAS]
+          description: 缺省保留当前配置的适配类型；初始默认 OPENAI
+        "source":
+          "type": "string"
+          "enum":
+            - "AI"
+            - "FALLBACK"
+        "baseUrl":
+          "type": "string"
+        "model":
+          "type": "string"
+        "timeoutMs":
+          "type": "integer"
+          "format": "int64"
+        authCooldownSeconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 300
+          description: 401/403 鉴权失败的凭据冷却秒数；0 为关闭，旧配置缺省 300，429 限流独立处理
+        "maxRetries":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 0
+          "maximum": 3
+        "concurrency":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 1
+          "maximum": 32
+        "queueLimit":
+          "type": "integer"
+          "format": "int64"
+          "minimum": 1
+          "maximum": 1000
+        "configVersion":
+          "type": "integer"
+          "format": "int64"
+        "keyConfigured":
+          "type": "boolean"
+        "keyCount":
+          type: integer
+        "allowedImageHosts":
+          "type": "array"
+          "items":
+            "type": "string"
+        "imageSizes":
+          type: object
+          additionalProperties:
+            type: string
+        "expectedVersion":
+          "type": "integer"
+          "format": "int64"
+        "apiKey":
+          "type": "string"
+          "writeOnly": true
+        "apiKeys":
+          type: array
+          writeOnly: true
+          items:
+            type: string
+        "clearApiKey":
+          "type": "boolean"
+      "required":
+        - "expectedVersion"
+  responses:
+    MediaLinks:
+      description: 授权链接；响应使用no-store，签名后复核业务可见性
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaLinks'}
+    Poster:
+      description: 海报当前状态；响应使用no-store，READY附已授权短链
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Poster'}
+    Healthy:
+      description: 服务正常；所有响应均携带 X-Request-ID 和 Cache-Control no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Health'
+    Activity:
+      description: 公开活动
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Activity'
+    Error:
+      description: 稳定错误代码、中文说明和服务端请求标识
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'

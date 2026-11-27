@@ -1,0 +1,62 @@
+name: muse-and-algorithm
+services:
+  bootstrap:
+    profiles: [setup]
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["/app/bootstrap", "-secrets", "/data/secrets.json"]
+    env_file:
+      - path: ../.env
+        required: false
+    volumes:
+      - gallery-data:/data
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["/app/migrate", "-db", "/data/gallery.db"]
+    volumes:
+      - gallery-data:/data
+    restart: "no"
+
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      GALLERY_ACCEL_PREFIX: /_protected_media/
+    volumes:
+      - gallery-data:/data
+      - gallery-media:/data/media
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8088:80"
+    volumes:
+      - gallery-media:/data/media:ro
+    restart: unless-stopped
+
+volumes:
+  gallery-data:
+  gallery-media:

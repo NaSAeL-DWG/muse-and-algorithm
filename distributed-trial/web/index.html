@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="referrer" content="no-referrer" />
+    <title>缪斯与算法 · 双节点链路测试台</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#gallery">跳至公开画廊</a>
+    <header class="masthead">
+      <div class="brand-mark" aria-hidden="true">M<span>×</span>A</div>
+      <div class="brand-copy">
+        <p class="eyebrow">MUSE & ALGORITHM / DISTRIBUTED LAB</p>
+        <h1>双节点链路测试台</h1>
+        <p class="masthead-caption">文字与元数据走主节点，作品从对象存储直达浏览器。</p>
+      </div>
+      <div class="connection-summary">
+        <span id="health-badge" class="badge badge-neutral">主节点检查中</span>
+        <span id="auth-badge" class="badge badge-outline">公开访问</span>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <aside class="mode-notice" aria-label="测试环境说明">
+        <span class="notice-icon" aria-hidden="true">LAB</span>
+        <p><strong>独立链路实验环境</strong><span id="mode-description">mock 模式使用模拟图片与独立对象服务；真实生图与 COS 模式以国内节点启动配置为准。</span></p>
+      </aside>
+      <div id="global-message" class="message" role="status" aria-live="polite" hidden></div>
+
+      <div class="workspace-grid">
+        <aside class="control-column" aria-label="管理员测试控制">
+          <section class="panel connection-panel">
+            <div class="section-heading"><div><p class="eyebrow">01 / ACCESS</p><h2>管理连接</h2></div><span class="section-number" aria-hidden="true">↗</span></div>
+            <form id="connect-form">
+              <label for="admin-token">管理员 Token</label>
+              <input id="admin-token" type="password" autocomplete="off" spellcheck="false" placeholder="输入 TRIAL_ADMIN_TOKEN" required />
+              <p class="field-note">仅在本页内存中使用，刷新或断开后清空。</p>
+              <div class="button-row"><button id="connect-button" class="button button-primary" type="submit">连接管理台</button><button id="disconnect-button" class="button button-ghost" type="button" hidden>断开</button></div>
+            </form>
+            <p id="worker-status" class="connection-note">公开画廊可直接浏览，连接后开启管理操作。</p>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading"><div><p class="eyebrow">02 / CREATE</p><h2>发起链路测试</h2></div><span class="section-number" aria-hidden="true">＋</span></div>
+            <form id="generate-form">
+              <fieldset id="generation-fields" disabled>
+                <label for="prompt">创作描述 <span class="label-hint">必填</span></label>
+                <textarea id="prompt" rows="3" maxlength="1600" aria-describedby="prompt-count" placeholder="一座漂浮在云海中的校园图书馆，暖色夕阳与绿色植物" required></textarea>
+                <label for="style-prompt">画风提示</label>
+                <textarea id="style-prompt" rows="2" maxlength="1600" aria-describedby="prompt-count" placeholder="水彩插画，柔和光线，细腻纸张质感"></textarea>
+                <p id="prompt-count" class="field-note prompt-counter">完整绘图提示词 0 / 800 字</p>
+                <label for="source">生成来源</label>
+                <select id="source"><option value="AI">AI 生图 · 按活动配额受理</option><option value="FALLBACK">灵感盲盒 · 本地图库来源</option></select>
+                <p class="field-note">流程自动审核与发布。实际来源以任务返回为准。</p>
+                <button id="generate-button" class="button button-primary full-width" type="submit">提交一次创作 <span aria-hidden="true">→</span></button>
+              </fieldset>
+            </form>
+            <div id="submission-status" class="inline-result" role="status" aria-live="polite" hidden></div>
+            <button id="retry-submit-button" class="button button-small button-secondary full-width" type="button" hidden>使用同一幂等键确认提交</button>
+          </section>
+
+          <section id="admin-controls" class="panel" hidden>
+            <div class="section-heading"><div><p class="eyebrow">03 / CONTROL</p><h2>配额与活动</h2></div><span class="badge badge-neutral">仅管理端</span></div>
+            <dl class="quota-grid"><div><dt>可用</dt><dd id="quota-available">—</dd></div><div><dt>剩余</dt><dd id="quota-remaining">—</dd></div><div><dt>预占</dt><dd id="quota-reserved">—</dd></div></dl>
+            <p id="quota-notice" class="field-note"></p>
+            <form id="quota-form">
+              <label for="quota-limit">API 生图额度 <span id="quota-version" class="label-hint"></span></label>
+              <div class="input-button-row"><input id="quota-limit" type="number" min="0" max="1000000000" step="1" placeholder="留空表示无限制" /><button id="save-quota-button" class="button button-secondary" type="submit">保存</button></div>
+              <p class="field-note">额度值变化时补满，重复保存同值保留余额。</p>
+            </form>
+            <button id="reset-quota-button" class="button button-ghost full-width" type="button">重置补满当前额度</button>
+            <div class="visibility-control"><div class="visibility-heading"><h3>公开画廊</h3><span id="visibility-status" class="small-muted">待确认</span></div><div class="button-row"><button id="show-gallery-button" class="button button-secondary" type="button">开放画廊</button><button id="hide-gallery-button" class="button button-ghost" type="button">隐藏画廊</button></div></div>
+          </section>
+        </aside>
+
+        <div class="content-column">
+          <section id="gallery" class="panel gallery-panel" aria-labelledby="gallery-title">
+            <div class="section-heading"><div><p class="eyebrow">PUBLIC / OBJECT DELIVERY</p><h2 id="gallery-title">公开作品与直连验证 <span id="gallery-count" class="count-badge">0</span></h2></div><button id="refresh-gallery-button" class="button button-small button-ghost" type="button">刷新画廊 <span aria-hidden="true">↻</span></button></div>
+            <p class="section-description">普通图片由私有桶直连展示，海报在国内节点合成。原图与海报通过短期链接打开，由浏览器或存储页面提供保存入口。</p>
+            <div class="delivery-route" aria-label="图片传输路径"><span>主节点<span class="route-detail">JSON / 签名链接</span></span><span class="route-arrow" aria-hidden="true">→</span><span>浏览器</span><span class="route-arrow" aria-hidden="true">↔</span><span class="route-object">私有对象存储<span class="route-detail">普通图片 / 下载直链</span></span></div>
+            <div id="gallery-message" class="inline-result" role="status" aria-live="polite" hidden></div>
+            <div id="gallery-empty" class="empty-state"><div class="empty-art" aria-hidden="true"><span>✳</span></div><h3>等待第一件公开作品</h3><p>完成生成与自动审核后，作品会出现在这里。</p></div>
+            <div id="artwork-grid" class="artwork-grid"></div>
+            <p id="gallery-updated" class="refresh-note">画廊每 8 秒自动同步 · 签名链接在到期前刷新</p>
+          </section>
+
+          <section id="jobs-panel" class="panel jobs-panel" aria-labelledby="jobs-title" hidden>
+            <div class="section-heading"><div><p class="eyebrow">ADMIN / PIPELINE</p><h2 id="jobs-title">任务流水 <span id="job-count" class="count-badge">0</span></h2></div><button id="refresh-admin-button" class="button button-small button-ghost" type="button">刷新状态 <span aria-hidden="true">↻</span></button></div>
+            <p class="section-description">每 3 秒同步。任务区展示阶段与审核结果，公开图片在上方画廊查看。</p>
+            <div id="jobs-empty" class="compact-empty">尚无测试任务，从左侧提交一次创作。</div>
+            <div id="job-list" class="job-list"></div>
+            <p id="admin-updated" class="refresh-note"></p>
+          </section>
+        </div>
+      </div>
+
+      <footer class="footer"><span>缪斯与算法 <span aria-hidden="true">/</span> 双节点独立测试版</span><span>主节点保留文字与元数据 · 浏览器直连私有对象</span></footer>
+    </main>
+
+    <dialog id="withdraw-dialog" class="action-dialog">
+      <form id="withdraw-form">
+        <p class="eyebrow">PUBLICATION CONTROL</p><h2>撤下这件作品</h2>
+        <p class="section-description">撤展后会从公开画廊移除，符合条件时可恢复。</p>
+        <label for="withdraw-reason">撤展原因</label><textarea id="withdraw-reason" rows="3" maxlength="500" placeholder="填写本次巡视说明" required></textarea>
+        <div class="button-row dialog-buttons"><button id="cancel-withdraw-button" class="button button-ghost" type="button">取消</button><button class="button button-danger" type="submit">确认撤展</button></div>
+      </form>
+    </dialog>
+  </body>
+</html>

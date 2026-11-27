@@ -1,0 +1,8 @@
+.runtime/
+.deletedfiles/
+**/data/
+**/bin/
+**/.env
+**/.env.*
+!**/.env.example
+*.log

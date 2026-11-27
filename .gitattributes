@@ -1,0 +1,2 @@
+# 官方验证码加载器保留原始字节及上游格式，便于校验供应链来源。
+frontend/public/vendor/aliyun-captcha/ct4.js -text -whitespace

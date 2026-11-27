@@ -1,0 +1,27 @@
+[Unit]
+Description=Salon encrypted link to domestic image node
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=salon-node-link
+Group=salon-node-link
+EnvironmentFile=/etc/salon-node/link.env
+ExecStart=/usr/bin/ssh -N -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/var/lib/salon-node-link/.ssh/known_hosts -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -i /var/lib/salon-node-link/.ssh/id_ed25519 -L 127.0.0.1:18092:127.0.0.1:8092 ${GALLERY_NODE_SSH_TARGET}
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

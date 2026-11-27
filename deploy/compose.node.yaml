@@ -1,0 +1,29 @@
+# 双节点主服务复用既有数据库卷，使用宿主机上的加密节点通道。
+name: muse-and-algorithm-node
+services:
+  backend:
+    image: ${GALLERY_NODE_MAIN_IMAGE:?请指定已构建的正式主节点镜像}
+    network_mode: host
+    command: ["/app/server", "-addr", "127.0.0.1:8080", "-db", "/data/gallery.db", "-media", "/data/media", "-secrets", "/data/secrets.json"]
+    env_file:
+      - ../.env
+    environment:
+      GALLERY_ACCEL_PREFIX: ""
+    volumes:
+      - gallery-data:/data
+      - gallery-media:/data/media
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  gallery-data:
+    external: true
+    name: ${GALLERY_DATA_VOLUME:-muse-and-algorithm_gallery-data}
+  gallery-media:
+    external: true
+    name: ${GALLERY_MEDIA_VOLUME:-muse-and-algorithm_gallery-media}

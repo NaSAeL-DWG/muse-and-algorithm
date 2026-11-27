@@ -1,0 +1,30 @@
+[Unit]
+Description=Salon Trial Domestic Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=salon-trial-domestic
+Group=salon-trial-domestic
+WorkingDirectory=/opt/salon-trial/domestic-node
+EnvironmentFile=/etc/salon-trial/domestic.env
+ExecStart=/opt/salon-trial/domestic-node/bin/server
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/salon-trial-domestic
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
